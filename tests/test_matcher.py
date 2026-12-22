@@ -174,6 +174,7 @@ async def test_enumeration_permissions(match_data):
             await conn.execute(text("SELECT * FROM list_active_tenant_ids()"))
 
 
+@pytest.mark.unit
 def test_prefilter_rules():
     assert not prefilter(UserProfile(), "Engineer", "Remote", "Python")
     profile = UserProfile(
@@ -188,6 +189,7 @@ def test_prefilter_rules():
     assert not prefilter(UserProfile(keywords=["java"]), "JavaScript", "", "")
 
 
+@pytest.mark.unit
 async def test_gemini_wrapper(monkeypatch, caplog):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(MissingLLMKeyError):
@@ -213,6 +215,7 @@ async def test_gemini_wrapper(monkeypatch, caplog):
     assert "private reason" not in caplog.text and "abcdef" not in caplog.text
 
 
+@pytest.mark.unit
 async def test_gemini_retries(monkeypatch):
     class Temporary(Exception):
         code = 429

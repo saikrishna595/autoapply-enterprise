@@ -75,8 +75,8 @@ def settings() -> Settings:
     return get_settings()
 
 
-@pytest.fixture(scope="session", autouse=True)
-def ensure_schema_migrated(settings: Settings) -> None:
+@pytest.fixture(scope="session")
+def migrated_schema(settings: Settings) -> None:
     """Ensure the primary database is migrated to head before running DB tests."""
     result = run_alembic(
         "upgrade",
@@ -89,6 +89,13 @@ def ensure_schema_migrated(settings: Settings) -> None:
     assert result.returncode == 0, (
         f"alembic upgrade head failed:\nSTDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
     )
+
+
+@pytest.fixture(autouse=True)
+def ensure_schema_migrated(request: pytest.FixtureRequest) -> None:
+    """Unit tests run without a database. Integration tests still migrate first."""
+    if request.node.get_closest_marker("unit") is None:
+        request.getfixturevalue("migrated_schema")
 
 
 @pytest_asyncio.fixture(scope="session")

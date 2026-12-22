@@ -63,6 +63,12 @@ class BaseATSAdapter(ABC):
         await self.check_action(page)
         await self.fill_fields(page, full_name, email, profile, resume_path, answer)
         await self.check_action(page)
+        # A form we cannot complete needs human review, including in dry runs.
+        incomplete = await page.evaluate("""() => Array.from(document.querySelectorAll(
+            'input:required, textarea:required, select:required'
+        )).some(el => !el.disabled && el.getClientRects().length > 0 && !el.validity.valid)""")
+        if incomplete:
+            raise ActionRequired()
         screenshot = await page.screenshot(full_page=True)
         if not dry_run:
             await self.submit(page)
@@ -86,12 +92,28 @@ class BaseATSAdapter(ABC):
             (r"^linkedin( url| profile)?$", profile.linkedin_url),
             (r"^github( url| profile)?$", profile.github_url),
             (r"^(website|portfolio)( url)?$", profile.portfolio_url),
+            (r"^location$", profile.location),
         ]
         for label, value in fields:
             if value:
                 locator = page.get_by_label(re.compile(r"^\s*" + label[1:-1] + r"\s*$", re.I)).first
                 if await locator.count() and await locator.is_visible():
                     await locator.fill(value)
+        if profile.work_authorization:
+            locator = page.get_by_label(re.compile(r"^\s*work authorization\b", re.I)).first
+            if await locator.count() and await locator.is_visible():
+                if await locator.evaluate("el => el.tagName === 'SELECT'"):
+                    options = await locator.locator("option").all_text_contents()
+                    match = next(
+                        (
+                            o
+                            for o in options
+                            if o.strip().casefold() == profile.work_authorization.casefold()
+                        ),
+                        None,
+                    )
+                    if match:
+                        await locator.select_option(label=match)
         upload = page.locator('input[type="file"]').first
         if await upload.count():
             await upload.set_input_files(str(resume_path))

@@ -160,12 +160,14 @@ async def test_poll_upsert_and_repeat(clean_discovery, failure):
     assert len(queue.events) == 3
 
 
+@pytest.mark.unit
 def test_hash_normalization():
     assert content_hash(" Engineer ", "New  York", "<p>R&amp;D</p>") == content_hash(
         "Engineer", "New York", "R&#38;D"
     )
 
 
+@pytest.mark.unit
 async def test_retry_after_and_bad_json():
     delays = []
     calls = 0

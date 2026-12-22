@@ -209,3 +209,181 @@ The matcher requires at least one whole word or phrase match in the title for
 titles containing any `exclude_keywords`. When `preferred_locations` is set,
 the location must match a preferred location or contain “remote” with
 `remote_ok` enabled. Matching ignores case.
+
+## Run the beta locally
+
+From the repository root, install Python 3.12, uv, Docker Compose and Node 22.
+Create `.env` from `.env.example` for a new checkout.
+
+```bash
+uv sync --python 3.12
+docker compose --env-file .env -f infra/docker-compose.yml up -d --wait postgres redis minio
+docker compose --env-file .env -f infra/docker-compose.yml exec -T postgres bash /docker-entrypoint-initdb.d/01-create-app-role.sh
+docker compose --env-file .env -f infra/docker-compose.yml exec -T postgres bash /docker-entrypoint-initdb.d/02-create-discovery-role.sh
+docker compose --env-file .env -f infra/docker-compose.yml exec -T postgres bash /docker-entrypoint-initdb.d/03-create-matcher-role.sh
+docker compose --env-file .env -f infra/docker-compose.yml exec -T postgres bash /docker-entrypoint-initdb.d/04-create-worker-role.sh
+uv run alembic -c packages/db/alembic.ini upgrade head
+docker compose --env-file .env -f infra/docker-compose.yml up -d --build api
+```
+
+For the dashboard, create `apps/web/.env.local` with
+`NEXT_PUBLIC_API_URL=http://localhost:8000` and `NEXT_PUBLIC_DEV_AUTH=true`.
+Then run `npm ci --prefix apps/web` and `npm run dev --prefix apps/web`.
+Open http://localhost:3000 and create a local user in the sidebar.
+
+Set `GEMINI_API_KEY` in `.env` to enable scoring. Run discovery against the
+configured public boards with `uv run python -m discovery.run`. Start the
+matcher and worker with `docker compose --env-file .env -f infra/docker-compose.yml --profile automation up -d --build`.
+The worker defaults to dry run and records a screenshot without submitting.
+For the full test suite, run `uv run playwright install chromium`,
+`uv run ruff check .` and `uv run pytest`.
+
+## $0 Production Deployment Guide
+
+This is a low usage deployment plan. Free allowances vary by provider and
+region, and billing accounts, build storage, network traffic, scheduled jobs,
+and Gemini usage can incur charges. Set budgets and check quotas before enabling
+automation. Keep `DRY_RUN=true` during beta evaluation.
+
+### 1. Supabase
+
+Create a project with pgvector available. In the SQL Editor, replace each
+password placeholder with a distinct generated secret and run the following
+once. Store the credentials in your secret manager.
+
+```sql
+CREATE ROLE autoapply_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD 'REPLACE_APP_PASSWORD';
+CREATE ROLE autoapply_discovery LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD 'REPLACE_DISCOVERY_PASSWORD';
+CREATE ROLE autoapply_matcher LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD 'REPLACE_MATCHER_PASSWORD';
+CREATE ROLE autoapply_worker LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD 'REPLACE_WORKER_PASSWORD';
+GRANT CONNECT ON DATABASE postgres TO autoapply_app, autoapply_discovery, autoapply_matcher, autoapply_worker;
+GRANT USAGE ON SCHEMA public TO autoapply_app, autoapply_discovery, autoapply_matcher, autoapply_worker;
+```
+
+Set `MIGRATION_DATABASE_URL` to the direct owner connection with the
+`postgresql+asyncpg://` scheme. Set the four role variables to the names above.
+The migration owner must have `SUPERUSER` or `BYPASSRLS` for the security
+definer functions. Check `SELECT rolname, rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user;`
+on the migration connection. Stop if neither flag is set. Run
+
+```bash
+uv run alembic -c packages/db/alembic.ini upgrade head
+```
+
+On projects with default grants to Supabase API roles, revoke access to these
+tables after migration if those roles should not access them through the Data
+API. The application uses its own database logins.
+
+```sql
+REVOKE ALL ON public.users, public.resumes, public.jobs, public.applications,
+  public.user_qa_cache, public.processed_events FROM anon, authenticated;
+```
+
+Use separate connection URLs for `DATABASE_URL`, `DISCOVERY_DATABASE_URL`,
+`MATCHER_DATABASE_URL`, and `WORKER_DATABASE_URL`. For a transaction pooler,
+keep `DB_DISABLE_PREPARED_STATEMENTS=true`. Use the connection string and
+custom role username format shown by your project. URL encode passwords.
+Configure `SUPABASE_JWKS_URL=https://PROJECT_REF.supabase.co/auth/v1/.well-known/jwks.json`,
+`SUPABASE_JWT_ISS=https://PROJECT_REF.supabase.co/auth/v1`,
+and `SUPABASE_JWT_AUD=authenticated`. Set `APP_ENV=production` and
+`DEV_AUTH_ENABLED=false`.
+
+Create users in Supabase Auth. For each beta user, provision the matching
+application row with the owner connection. Replace the UUID with the Auth
+user ID:
+
+```sql
+INSERT INTO public.users (id, email, full_name, profile_json)
+SELECT id, email, COALESCE(raw_user_meta_data->>'full_name', email), '{}'::jsonb
+FROM auth.users WHERE id = 'REPLACE_AUTH_USER_UUID'::uuid AND email IS NOT NULL
+ON CONFLICT (id) DO NOTHING;
+```
+
+### 2. Upstash Redis
+
+Create a Redis database with TLS and set `REDIS_URL` to
+`rediss://default:PASSWORD@HOST:PORT/0`. Runtime commands are
+`XGROUP CREATE ... MKSTREAM`, `XADD`, `XADD ... MAXLEN ~ N`,
+`XREADGROUP`, `XAUTOCLAIM`, `XPENDING`, `XACK`, and `PING`.
+Integration tests also use `XRANGE`, `XLEN`, and `DEL`. The client may use
+connection commands such as `AUTH`, `SELECT`, `HELLO`, and `CLIENT SETINFO`.
+See [Upstash compatibility](https://upstash.com/docs/redis/overall/compatibility)
+and [billing](https://upstash.com/docs/redis/overall/billing). Continuous consumers
+can use commands while idle.
+
+### 3. Cloudflare R2
+
+Create a private bucket. Create a bucket scoped Object Read & Write API token.
+Set `S3_ENDPOINT_URL=https://ACCOUNT_ID.r2.cloudflarestorage.com`,
+`S3_PUBLIC_ENDPOINT_URL` to the same endpoint, `S3_BUCKET` to the bucket name,
+`S3_REGION=auto`, and the token's `S3_ACCESS_KEY_ID` and
+`S3_SECRET_ACCESS_KEY`. Presigned links use the public endpoint. See the
+[R2 S3 guide](https://developers.cloudflare.com/r2/get-started/s3/) and
+[pricing](https://developers.cloudflare.com/r2/pricing/).
+
+### 4. Google Cloud Run
+
+Create an Artifact Registry Docker repository and enable Cloud Run. Set
+`PROJECT`, `REGION`, and `REPO` to your project, region, and repository name.
+Build for the Cloud Run platform and push the images:
+
+```bash
+gcloud auth configure-docker "${REGION}-docker.pkg.dev"
+IMAGE="${REGION}-docker.pkg.dev/${PROJECT}/${REPO}"
+docker build --platform linux/amd64 -f apps/api/Dockerfile -t "$IMAGE/api:beta" .
+docker build --platform linux/amd64 -f services/matcher/Dockerfile -t "$IMAGE/matcher:beta" .
+docker build --platform linux/amd64 -f services/worker-apply/Dockerfile -t "$IMAGE/worker:beta" .
+docker push "$IMAGE/api:beta"
+docker push "$IMAGE/matcher:beta"
+docker push "$IMAGE/worker:beta"
+```
+
+Store runtime credentials in Secret Manager and grant the Cloud Run service
+account Secret Manager Secret Accessor on the required secrets. The commands
+below assume secrets named `app-db-url`, `matcher-db-url`, `worker-db-url`,
+`redis-url`, `s3-access-key`, `s3-secret-key`, and `gemini-api-key` exist.
+Set `WEB_ORIGIN`, `R2_ENDPOINT`, and `BUCKET` to your values.
+
+```bash
+gcloud run deploy autoapply-api --region "$REGION" --image "$IMAGE/api:beta" \
+  --port 8000 --allow-unauthenticated \
+  --set-env-vars "APP_ENV=production,DEV_AUTH_ENABLED=false,DRY_RUN=true,APP_DB_ROLE=autoapply_app,CORS_ORIGINS=$WEB_ORIGIN,SUPABASE_JWKS_URL=https://PROJECT_REF.supabase.co/auth/v1/.well-known/jwks.json,SUPABASE_JWT_ISS=https://PROJECT_REF.supabase.co/auth/v1,SUPABASE_JWT_AUD=authenticated,S3_ENDPOINT_URL=$R2_ENDPOINT,S3_PUBLIC_ENDPOINT_URL=$R2_ENDPOINT,S3_BUCKET=$BUCKET,S3_REGION=auto" \
+  --set-secrets "DATABASE_URL=app-db-url:latest,REDIS_URL=redis-url:latest,S3_ACCESS_KEY_ID=s3-access-key:latest,S3_SECRET_ACCESS_KEY=s3-secret-key:latest"
+gcloud run jobs deploy autoapply-matcher --region "$REGION" --image "$IMAGE/matcher:beta" \
+  --task-timeout 3600 --set-env-vars "DRY_RUN=true" \
+  --set-secrets "MATCHER_DATABASE_URL=matcher-db-url:latest,REDIS_URL=redis-url:latest,GEMINI_API_KEY=gemini-api-key:latest"
+gcloud run jobs deploy autoapply-worker --region "$REGION" --image "$IMAGE/worker:beta" \
+  --task-timeout 3600 --set-env-vars "DRY_RUN=true,S3_ENDPOINT_URL=$R2_ENDPOINT,S3_BUCKET=$BUCKET,S3_REGION=auto" \
+  --set-secrets "WORKER_DATABASE_URL=worker-db-url:latest,REDIS_URL=redis-url:latest,GEMINI_API_KEY=gemini-api-key:latest,S3_ACCESS_KEY_ID=s3-access-key:latest,S3_SECRET_ACCESS_KEY=s3-secret-key:latest"
+gcloud run jobs execute autoapply-matcher --region "$REGION"
+gcloud run jobs execute autoapply-worker --region "$REGION"
+```
+
+These consumers run until stopped or the task timeout. Schedule new executions
+with Cloud Scheduler if needed and monitor failed executions. Cloud Run Jobs
+have a maximum task timeout of seven days. Avoid overlapping scheduled
+executions when sizing your budget. See [Cloud Run jobs](https://cloud.google.com/run/docs/create-jobs).
+
+### 5. Dashboard and discovery schedule
+
+On Vercel, import the repository with root directory `apps/web`. Set
+`NEXT_PUBLIC_API_URL` to the Cloud Run API URL,
+`NEXT_PUBLIC_SUPABASE_URL` to the project URL, and
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` to the publishable or anon key.
+Leave `NEXT_PUBLIC_DEV_AUTH` unset. Deploy and set the resulting origin in
+`CORS_ORIGINS` on the API. For Cloudflare Pages, set `CLOUDFLARE_PAGES=true` and use build command
+`npm run build` and output directory `out`. Set the same public variables before building.
+See [Vercel Next.js](https://vercel.com/docs/frameworks/full-stack/nextjs) and
+[Cloudflare static exports](https://developers.cloudflare.com/pages/framework-guides/nextjs/deploy-a-static-nextjs-site/).
+
+Add repository secrets `DISCOVERY_DATABASE_URL` and `REDIS_URL` for the
+discovery role and Redis. Enable GitHub Actions and run the Discovery workflow
+manually once. Its schedule runs every 15 minutes on a best effort basis.
+GitHub runner time and provider usage may incur charges.
+
+### 6. Gemini data handling
+
+Verify the [Gemini API billing and data use terms](https://ai.google.dev/gemini-api/docs/billing)
+for your region and tier before onboarding real users. Free tier handling can
+differ from paid service terms. Obtain appropriate consent for sending resume
+and profile data to the provider.

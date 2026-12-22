@@ -13,6 +13,7 @@ from api import APISettings, SupabaseJWTAuth, create_app
 from db import Application, tenant_session
 
 
+@pytest.mark.unit
 async def test_jwt_verification():
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     other = rsa.generate_private_key(public_exponent=65537, key_size=2048)

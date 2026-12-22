@@ -81,7 +81,7 @@ async def worker_data(worker_db):
         factory,
         email="worker@example.com",
         full_name="Jane Doe",
-        profile_json={"target_roles": ["Engineer"]},
+        profile_json={"target_roles": ["Engineer"], "work_authorization": "Authorized"},
     )
     async with factory.begin() as session:
         job = Job(
@@ -178,6 +178,7 @@ async def test_browser_dry_run_and_captcha(worker_data, settings, captcha):
                 await page.evaluate("""() => ({
                 name: document.querySelector('[name=name]').value,
                 file: document.querySelector('[name=resume]').files.length,
+                    authorization: document.querySelector('[name=authorization]').value,
                 submitted: document.body.dataset.submitted || ''
             })""")
             )
@@ -202,7 +203,9 @@ async def test_browser_dry_run_and_captcha(worker_data, settings, captcha):
             assert len(cached) == (0 if captcha else 1)
         assert llm.answers == (0 if captcha else 1)
         if not captcha:
-            assert checks == [{"name": "Jane Doe", "file": 1, "submitted": ""}]
+            assert checks == [
+                {"name": "Jane Doe", "file": 1, "authorization": "Authorized", "submitted": ""}
+            ]
     finally:
         for object_key in (key, f"tenants/{tenant}/screenshots/{app_id}.png"):
             await asyncio.to_thread(
@@ -210,6 +213,7 @@ async def test_browser_dry_run_and_captcha(worker_data, settings, captcha):
             )
 
 
+@pytest.mark.unit
 async def test_embedding_normalization_and_dimensions():
     async def embed_content(**kwargs):
         return SimpleNamespace(embeddings=[SimpleNamespace(values=[3.0, 4.0, 5.0])])
