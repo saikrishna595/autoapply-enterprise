@@ -7,7 +7,10 @@ name = "autoapply-worker-apply"
 version = "0.1.0"
 description = "Auto-apply worker service (placeholder for Phase 1A)"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "autoapply-db", "autoapply-schemas", "autoapply-queue", "autoapply-storage", "autoapply-llm",
+    "playwright==1.66.1",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/worker_apply"]

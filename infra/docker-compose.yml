@@ -1,6 +1,46 @@
 name: autoapply-enterprise
 
 services:
+  matcher:
+    profiles: [automation]
+    build:
+      context: ..
+      dockerfile: services/matcher/Dockerfile
+    environment:
+      MATCHER_DATABASE_URL: postgresql+asyncpg://${MATCHER_DB_ROLE:-autoapply_matcher}:${MATCHER_DB_PASSWORD:-autoapply_matcher_local_password}@postgres:5432/${POSTGRES_DB:-autoapply}
+      REDIS_URL: redis://redis:6379/0
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      DRY_RUN: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    profiles: [automation]
+    build:
+      context: ..
+      dockerfile: services/worker-apply/Dockerfile
+    environment:
+      WORKER_DATABASE_URL: postgresql+asyncpg://${WORKER_DB_ROLE:-autoapply_worker}:${WORKER_DB_PASSWORD:-autoapply_worker_local_password}@postgres:5432/${POSTGRES_DB:-autoapply}
+      REDIS_URL: redis://redis:6379/0
+      S3_ENDPOINT_URL: http://minio:9000
+      S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-minioadmin}
+      S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      S3_BUCKET: ${S3_BUCKET:-autoapply-assets}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      DRY_RUN: "true"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+
   api:
     build:
       context: ..
@@ -47,6 +87,8 @@ services:
       DISCOVERY_DB_PASSWORD: ${DISCOVERY_DB_PASSWORD:-autoapply_discovery_local_password}
       MATCHER_DB_ROLE: ${MATCHER_DB_ROLE:-autoapply_matcher}
       MATCHER_DB_PASSWORD: ${MATCHER_DB_PASSWORD:-autoapply_matcher_local_password}
+      WORKER_DB_ROLE: ${WORKER_DB_ROLE:-autoapply_worker}
+      WORKER_DB_PASSWORD: ${WORKER_DB_PASSWORD:-autoapply_worker_local_password}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:

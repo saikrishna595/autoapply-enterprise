@@ -99,7 +99,7 @@ async def test_schemas_and_llm_stub_contracts(monkeypatch) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with pytest.raises(MissingLLMKeyError):
         await llm_client.generate_text("hello")
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(MissingLLMKeyError):
         await llm_client.embed_texts(["hello"])
 
 
