@@ -36,11 +36,14 @@ class Settings(BaseSettings):
     app_db_role: str = Field(..., min_length=1, max_length=63)
     # Local bootstrap only; not required in staging/production.
     app_db_password: str | None = Field(default=None, repr=False)
+    discovery_db_role: str = Field(default="autoapply_discovery", min_length=1, max_length=63)
+    discovery_db_password: str | None = Field(default=None, repr=False)
+    discovery_database_url: str | None = Field(default=None, repr=False)
 
     # Two distinct database URLs:
     # - MIGRATION_DATABASE_URL: owner role, direct connection, used by Alembic.
     # - DATABASE_URL: application role, pooled connection, used at runtime (RLS enforced).
-    migration_database_url: str = Field(..., repr=False)
+    migration_database_url: str | None = Field(default=None, repr=False)
     database_url: str = Field(..., repr=False)
 
     db_pool_size: int = Field(default=5, ge=1, le=100)
@@ -59,7 +62,7 @@ class Settings(BaseSettings):
     s3_region: str = "us-east-1"
     s3_bucket: str = "autoapply-assets"
 
-    @field_validator("app_db_role")
+    @field_validator("app_db_role", "discovery_db_role")
     @classmethod
     def validate_app_db_role(cls, value: str) -> str:
         if not ROLE_NAME_PATTERN.match(value):
@@ -69,15 +72,40 @@ class Settings(BaseSettings):
             )
         return value
 
-    @field_validator("migration_database_url", "database_url")
+    @field_validator("migration_database_url", "database_url", "discovery_database_url")
     @classmethod
-    def validate_database_url(cls, value: str) -> str:
-        if not value.startswith(ALLOWED_DB_SCHEMES):
-            raise ValueError(
-                f"Database URL must start with one of {ALLOWED_DB_SCHEMES}."
-            )
+    def validate_database_url(cls, value: str | None) -> str | None:
+        if value is not None and not value.startswith(ALLOWED_DB_SCHEMES):
+            raise ValueError(f"Database URL must start with one of {ALLOWED_DB_SCHEMES}.")
         return value
 
+
+class DiscoverySettings(BaseSettings):
+    """Runtime settings for the discovery worker, which only needs its own DB role."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore", case_sensitive=False
+    )
+
+    discovery_db_role: str = Field(default="autoapply_discovery", min_length=1, max_length=63)
+    discovery_db_password: str | None = Field(default=None, repr=False)
+    discovery_database_url: str = Field(repr=False)
+    redis_url: RedisDsn = Field(default="redis://localhost:6379/0")  # type: ignore[assignment]
+    db_disable_prepared_statements: bool = True
+
+    @field_validator("discovery_db_role")
+    @classmethod
+    def validate_role(cls, value: str) -> str:
+        if not ROLE_NAME_PATTERN.fullmatch(value):
+            raise ValueError("Invalid DISCOVERY_DB_ROLE")
+        return value
+
+    @field_validator("discovery_database_url")
+    @classmethod
+    def validate_url(cls, value: str) -> str:
+        if not value.startswith(ALLOWED_DB_SCHEMES):
+            raise ValueError("Invalid DISCOVERY_DATABASE_URL")
+        return value
 
 def normalize_asyncpg_url(url: str) -> str:
     """Ensure a PostgreSQL URL uses the ``postgresql+asyncpg://`` SQLAlchemy driver."""

@@ -41,10 +41,10 @@ async def test_consumer_group_idempotent_and_reclaim_after_crash(settings: Setti
                 ats="greenhouse",
                 external_id=f"gh-{suffix}",
                 company_slug="acme",
-                content_hash=f"hash-{suffix}",
+                title="Sample job",
             )
         )
-        msg_id = await queue.publish(stream, event)
+        msg_id = await queue.publish(stream, event, maxlen=100)
 
         # Consumer 1 reads the message and crashes before ack.
         first_batch = await queue.consume(stream, group, "consumer-dead", count=1, block_ms=500)
@@ -95,7 +95,7 @@ async def test_message_exceeding_retry_cap_lands_in_dlq(settings: Settings) -> N
                 ats="lever",
                 external_id=f"lv-{suffix}",
                 company_slug="beta",
-                content_hash=f"hash-{suffix}",
+                title="Sample job",
             )
         )
         msg_id = await queue.publish(stream, event)

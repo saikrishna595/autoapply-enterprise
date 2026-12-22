@@ -40,14 +40,14 @@ class JobDiscoveredPayload(BaseModel):
     ats: Literal["greenhouse", "lever", "ashby"]
     external_id: str
     company_slug: str
-    content_hash: str
+    title: str
 
 
 class JobDiscoveredEvent(EventEnvelope[JobDiscoveredPayload]):
     """Event emitted for newly discovered jobs."""
 
     type: Literal["job.discovered"] = "job.discovered"
-    schema_version: int = Field(default=1, ge=1)
+    schema_version: int = Field(default=2, ge=1)
     payload: JobDiscoveredPayload
 
 

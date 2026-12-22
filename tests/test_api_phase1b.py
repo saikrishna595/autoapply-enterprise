@@ -73,11 +73,11 @@ async def test_schemas_and_llm_stub_contracts() -> None:
             ats="ashby",
             external_id="a1",
             company_slug="acme",
-            content_hash="h1",
+            title="Sample job",
         )
     )
     assert job_evt.type == "job.discovered"
-    assert job_evt.schema_version == 1
+    assert job_evt.schema_version == 2
 
     app_evt = ApplicationTaskEvent(
         payload=ApplicationTaskPayload(

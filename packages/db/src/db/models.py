@@ -157,6 +157,9 @@ class Job(Base):
         server_default=text("'{}'::jsonb"),
     )
     content_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    event_published_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIM), nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(Text, nullable=True)
     discovered_at: Mapped[datetime] = mapped_column(
@@ -236,9 +239,7 @@ class UserQACache(Base):
     """Tenant-scoped cached Q&A pairs and embeddings for application forms."""
 
     __tablename__ = "user_qa_cache"
-    __table_args__ = (
-        Index("ix_user_qa_cache_tenant_created_at", "tenant_id", "created_at"),
-    )
+    __table_args__ = (Index("ix_user_qa_cache_tenant_created_at", "tenant_id", "created_at"),)
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),

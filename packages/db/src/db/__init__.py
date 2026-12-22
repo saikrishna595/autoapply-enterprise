@@ -1,7 +1,7 @@
 """Database package exports."""
 
 from db.base import Base
-from db.config import Settings, get_settings, normalize_asyncpg_url
+from db.config import DiscoverySettings, Settings, get_settings, normalize_asyncpg_url
 from db.models import (
     APPLICATION_STATUS_VALUES,
     ATS_VALUES,
@@ -22,6 +22,7 @@ __all__ = [
     "Application",
     "Base",
     "EMBEDDING_DIM",
+    "DiscoverySettings",
     "Job",
     "Resume",
     "Settings",

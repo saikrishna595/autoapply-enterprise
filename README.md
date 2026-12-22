@@ -53,9 +53,21 @@ uv run pytest
 
 ### Build & Run API Container
 
+For the full local stack, run from the repository root after creating `.env`:
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml up -d postgres redis minio minio-init
+uv run alembic -c packages/db/alembic.ini upgrade head
+docker compose --env-file .env -f infra/docker-compose.yml up -d --build
+docker compose --env-file .env -f infra/docker-compose.yml exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:8000/ready').read().decode())"
+```
+
+The API uses the application database role and Compose service names. Migrations run separately with the owner connection. The readiness probe checks PostgreSQL and Redis connectivity. The API port defaults to 8000 on the host and can be changed with `API_PORT`.
+
+For a standalone image:
+
 ```bash
 docker build -f apps/api/Dockerfile -t autoapply-api:local .
-docker run --rm -p 8000:8000 --env-file .env autoapply-api:local
 ```
 
 > **Note on MinIO image**: Upstream `minio/minio` was removed from Docker Hub, so `infra/docker-compose.yml` uses the maintained `ghcr.io/coollabsio/minio:latest` mirror for both `minio` and `minio-init`, with `mc ready local` as the healthcheck.
@@ -68,6 +80,7 @@ docker run --rm -p 8000:8000 --env-file .env autoapply-api:local
 | --- | --- |
 | `XGROUP CREATE <stream> <group> <id> MKSTREAM` | Idempotent consumer group creation (tolerates `BUSYGROUP`) |
 | `XADD` | Publish event envelopes and dead-letter entries to `<stream>.dlq` |
+| `XADD ... MAXLEN ~ N` | Optional approximate stream trimming |
 | `XREADGROUP` | Read new messages for a consumer without auto-ack |
 | `XAUTOCLAIM` | Reclaim stale pending messages after `min_idle_ms` |
 | `XPENDING` | Read `times_delivered` count to enforce `max_retries` |
@@ -75,6 +88,31 @@ docker run --rm -p 8000:8000 --env-file .env autoapply-api:local
 | `PING` | Readiness probe (`GET /ready`) |
 
 Both `redis://` and `rediss://` URLs are supported; TLS certificate verification is **never** disabled. Event deduplication by `event_id` is deferred to Phase 2 — consumers must tolerate at-least-once redelivery.
+
+## Discovery
+
+Set the three `DISCOVERY_*` values from `.env.example` in your local `.env`.
+For an existing Postgres volume, recreate the container to load its environment,
+then run the idempotent role bootstrap without removing the volume.
+
+```bash
+docker compose --env-file .env -f infra/docker-compose.yml up -d postgres && docker compose --env-file .env -f infra/docker-compose.yml exec -T postgres bash /docker-entrypoint-initdb.d/02-create-discovery-role.sh
+uv run alembic -c packages/db/alembic.ini upgrade head
+uv run python -m discovery.run --max-events 200
+uv run ruff check .
+uv run pytest
+```
+
+Run discovery from the repository root. Use `--companies` to select a different
+board list and `--concurrency` to change the default of four simultaneous polls.
+The discovery role has access to jobs only. Migration 0002 marks existing jobs
+as published. New jobs remain pending until Redis accepts their event.
+
+`job.discovered` uses schema version 2 and includes the title in place of the
+previous content hash. Consumers must tolerate redelivery if a process crashes
+after Redis accepts an event and before Postgres records publication. The event
+ID is the job ID and remains stable across retries. Stream trimming is optional
+and can remove messages before consumers read them, so discovery leaves it off.
 
 ## API Endpoints & Safety (Phase 1B)
 

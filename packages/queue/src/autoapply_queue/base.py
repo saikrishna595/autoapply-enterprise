@@ -28,7 +28,9 @@ class QueueClient(ABC):
     """Abstract async queue interface for publishing, consuming, and acking events."""
 
     @abstractmethod
-    async def publish(self, stream: str, event: EventEnvelope[Any]) -> str:
+    async def publish(
+        self, stream: str, event: EventEnvelope[Any], *, maxlen: int | None = None
+    ) -> str:
         """Publish an event envelope to ``stream`` and return its broker message id."""
 
     @abstractmethod

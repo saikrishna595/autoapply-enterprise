@@ -93,14 +93,18 @@ class RedisQueueClient(QueueClient):
             if "BUSYGROUP" not in str(exc):
                 raise
 
-    async def publish(self, stream: str, event: EventEnvelope[Any]) -> str:
+    async def publish(
+        self, stream: str, event: EventEnvelope[Any], *, maxlen: int | None = None
+    ) -> str:
         """Publish an event envelope to ``stream`` via XADD."""
         fields: dict[str, str] = {
             "event_id": str(event.event_id),
             "type": event.type,
             "event": event.model_dump_json(),
         }
-        message_id = await self._redis.xadd(stream, fields)
+        if maxlen is not None and maxlen < 1:
+            raise ValueError("maxlen must be positive")
+        message_id = await self._redis.xadd(stream, fields, maxlen=maxlen, approximate=True)
         return str(message_id)
 
     async def _get_delivery_count(self, stream: str, group: str, message_id: str) -> int:
