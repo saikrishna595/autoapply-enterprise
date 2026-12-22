@@ -262,3 +262,15 @@ class UserQACache(Base):
         nullable=False,
         server_default=func.now(),
     )
+
+
+class ProcessedEvent(Base):
+    """A completed event for a particular consumer group."""
+
+    __tablename__ = "processed_events"
+
+    consumer_group: Mapped[str] = mapped_column(Text, primary_key=True)
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )

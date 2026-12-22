@@ -48,7 +48,9 @@ async def test_alembic_upgrade_downgrade_upgrade_on_empty_db(settings: Settings)
         up1 = run_alembic("upgrade", "head", env_overrides=env_overrides)
         assert up1.returncode == 0, f"First upgrade failed:\n{up1.stdout}\n{up1.stderr}"
 
-        expected_tables = {"users", "resumes", "jobs", "applications", "user_qa_cache"}
+        expected_tables = {
+            "users", "resumes", "jobs", "applications", "user_qa_cache", "processed_events"
+        }
         async with temp_engine.connect() as conn:
             res = await conn.execute(
                 text(

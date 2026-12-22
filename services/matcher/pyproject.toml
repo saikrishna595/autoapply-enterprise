@@ -7,7 +7,7 @@ name = "autoapply-matcher"
 version = "0.1.0"
 description = "Resume-to-job matcher service (placeholder for Phase 1A)"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = ["autoapply-db", "autoapply-schemas", "autoapply-queue", "autoapply-llm"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/matcher"]

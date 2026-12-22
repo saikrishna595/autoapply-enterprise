@@ -34,6 +34,10 @@ class UserProfile(BaseModel):
     requires_sponsorship: bool | None = None
     years_experience: int | None = Field(default=None, ge=0, le=80)
     target_roles: list[str] = Field(default_factory=list)
+    keywords: list[str] = Field(default_factory=list)
+    exclude_keywords: list[str] = Field(default_factory=list)
+    preferred_locations: list[str] = Field(default_factory=list)
+    remote_ok: bool = True
     skills: list[str] = Field(default_factory=list)
 
 

@@ -196,3 +196,16 @@ If `APP_DB_ROLE` does not exist, the migration fails immediately with a clear er
 | Redis | `redis://localhost:6379/0` | Upstash (`rediss://...`) |
 | Object Storage | MinIO (`http://localhost:9000`) | Cloudflare R2 (`S3_ENDPOINT_URL`) |
 | Compute | Local processes | Google Cloud Run |
+
+## Matcher
+
+Bootstrap the matcher role after recreating the local Postgres container with
+its updated environment, then migrate to head. Run the consumer with
+`uv run python -m matcher.run`. Set `GEMINI_API_KEY` to enable scoring.
+`--max-scores N` finishes the current message before stopping.
+
+The matcher requires at least one whole word or phrase match in the title for
+`target_roles`, or in the title or description for `keywords`. It rejects
+titles containing any `exclude_keywords`. When `preferred_locations` is set,
+the location must match a preferred location or contain “remote” with
+`remote_ok` enabled. Matching ignores case.

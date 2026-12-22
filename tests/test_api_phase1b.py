@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from api import APISettings, SupabaseJWTAuth, create_app
 from api.logging_config import JsonLogFormatter, request_id_var, tenant_id_var
 from db import Settings
-from llm import REQUIRED_VECTOR_DIM, EmbeddingConfig, GeminiFlashClient
+from llm import REQUIRED_VECTOR_DIM, EmbeddingConfig, GeminiFlashClient, MissingLLMKeyError
 from schemas import (
     ApplicationTaskEvent,
     ApplicationTaskPayload,
@@ -66,7 +66,7 @@ async def test_supabase_jwt_auth_stub_raises() -> None:
         await provider.get_tenant_id(None)  # type: ignore[arg-type]
 
 
-async def test_schemas_and_llm_stub_contracts() -> None:
+async def test_schemas_and_llm_stub_contracts(monkeypatch) -> None:
     job_evt = JobDiscoveredEvent(
         payload=JobDiscoveredPayload(
             job_id=uuid.uuid4(),
@@ -96,7 +96,8 @@ async def test_schemas_and_llm_stub_contracts() -> None:
     cfg = EmbeddingConfig()
     assert cfg.dimension == REQUIRED_VECTOR_DIM == 768
     llm_client = GeminiFlashClient(embedding_config=cfg)
-    with pytest.raises(NotImplementedError):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    with pytest.raises(MissingLLMKeyError):
         await llm_client.generate_text("hello")
     with pytest.raises(NotImplementedError):
         await llm_client.embed_texts(["hello"])

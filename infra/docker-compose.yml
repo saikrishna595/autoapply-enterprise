@@ -45,6 +45,8 @@ services:
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:-autoapply_app_local_password}
       DISCOVERY_DB_ROLE: ${DISCOVERY_DB_ROLE:-autoapply_discovery}
       DISCOVERY_DB_PASSWORD: ${DISCOVERY_DB_PASSWORD:-autoapply_discovery_local_password}
+      MATCHER_DB_ROLE: ${MATCHER_DB_ROLE:-autoapply_matcher}
+      MATCHER_DB_PASSWORD: ${MATCHER_DB_PASSWORD:-autoapply_matcher_local_password}
     ports:
       - "${POSTGRES_PORT:-5432}:5432"
     volumes:

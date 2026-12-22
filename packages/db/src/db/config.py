@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     discovery_db_role: str = Field(default="autoapply_discovery", min_length=1, max_length=63)
     discovery_db_password: str | None = Field(default=None, repr=False)
     discovery_database_url: str | None = Field(default=None, repr=False)
+    matcher_db_role: str = Field(default="autoapply_matcher", min_length=1, max_length=63)
+    matcher_db_password: str | None = Field(default=None, repr=False)
+    matcher_database_url: str | None = Field(default=None, repr=False)
 
     # Two distinct database URLs:
     # - MIGRATION_DATABASE_URL: owner role, direct connection, used by Alembic.
@@ -62,7 +65,7 @@ class Settings(BaseSettings):
     s3_region: str = "us-east-1"
     s3_bucket: str = "autoapply-assets"
 
-    @field_validator("app_db_role", "discovery_db_role")
+    @field_validator("app_db_role", "discovery_db_role", "matcher_db_role")
     @classmethod
     def validate_app_db_role(cls, value: str) -> str:
         if not ROLE_NAME_PATTERN.match(value):
@@ -72,7 +75,9 @@ class Settings(BaseSettings):
             )
         return value
 
-    @field_validator("migration_database_url", "database_url", "discovery_database_url")
+    @field_validator(
+        "migration_database_url", "database_url", "discovery_database_url", "matcher_database_url"
+    )
     @classmethod
     def validate_database_url(cls, value: str | None) -> str | None:
         if value is not None and not value.startswith(ALLOWED_DB_SCHEMES):
@@ -106,6 +111,7 @@ class DiscoverySettings(BaseSettings):
         if not value.startswith(ALLOWED_DB_SCHEMES):
             raise ValueError("Invalid DISCOVERY_DATABASE_URL")
         return value
+
 
 def normalize_asyncpg_url(url: str) -> str:
     """Ensure a PostgreSQL URL uses the ``postgresql+asyncpg://`` SQLAlchemy driver."""

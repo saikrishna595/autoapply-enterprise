@@ -40,6 +40,7 @@ class MigrationSettings(BaseSettings):
     migration_database_url: str = Field(..., repr=False)
     app_db_role: str = Field(..., min_length=1, max_length=63)
     discovery_db_role: str = "autoapply_discovery"
+    matcher_db_role: str = "autoapply_matcher"
 
     @field_validator("app_db_role")
     @classmethod
@@ -65,6 +66,7 @@ def _load_migration_settings() -> MigrationSettings:
     # Expose APP_DB_ROLE via os.environ for migration scripts that read it directly.
     os.environ.setdefault("APP_DB_ROLE", settings.app_db_role)
     os.environ.setdefault("DISCOVERY_DB_ROLE", settings.discovery_db_role)
+    os.environ.setdefault("MATCHER_DB_ROLE", settings.matcher_db_role)
     return settings
 
 
