@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -30,12 +31,14 @@ from db import (
 )
 from schemas import (
     ApplicationResponse,
+    ApplicationStatus,
     HealthResponse,
     JobResponse,
     Page,
     ReadyResponse,
     ResumeResponse,
     UserCreateRequest,
+    UserProfile,
     UserResponse,
 )
 from storage import S3StorageClient, StorageClient, build_resume_key
@@ -145,6 +148,7 @@ def create_app(
         s_client = storage_client or S3StorageClient(
             bucket=cfg.s3_bucket,
             endpoint_url=cfg.s3_endpoint_url,
+            public_endpoint_url=cfg.s3_public_endpoint_url,
             access_key_id=cfg.s3_access_key_id,
             secret_access_key=cfg.s3_secret_access_key,
             region_name=cfg.s3_region,
@@ -170,6 +174,12 @@ def create_app(
         title="autoapply-enterprise API",
         version="0.1.0",
         lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[origin.strip() for origin in cfg.cors_origins.split(",") if origin.strip()],
+        allow_methods=["GET", "POST", "PATCH", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Tenant-Id", "X-Request-Id"],
     )
     app.state.settings = cfg
     app.state.auth_provider = auth_provider
@@ -280,6 +290,22 @@ def create_app(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
         return UserResponse.model_validate(user)
 
+    @app.patch("/me", response_model=UserResponse, tags=["users"])
+    async def update_me(
+        profile: UserProfile,
+        tenant_id: uuid.UUID = Depends(_require_tenant),
+        session_factory: async_sessionmaker[AsyncSession] = Depends(_get_session_factory),
+    ) -> UserResponse:
+        async with tenant_session(session_factory, tenant_id) as session:
+            user = await session.get(User, tenant_id, with_for_update=True)
+            if user is None:
+                raise HTTPException(status_code=404, detail="User not found.")
+            user.profile_json = UserProfile.model_validate(
+                {**user.profile_json, **profile.model_dump(exclude_unset=True)}
+            ).model_dump()
+            await session.flush()
+            return UserResponse.model_validate(user)
+
     @app.post(
         "/resumes",
         response_model=ResumeResponse,
@@ -343,13 +369,17 @@ def create_app(
         async with tenant_session(session_factory, tenant_id) as session:
             total = int((await session.execute(select(func.count(Resume.id)))).scalar_one())
             rows = (
-                await session.execute(
-                    select(Resume)
-                    .order_by(Resume.created_at.desc(), Resume.id.desc())
-                    .offset(offset)
-                    .limit(page_size)
+                (
+                    await session.execute(
+                        select(Resume)
+                        .order_by(Resume.created_at.desc(), Resume.id.desc())
+                        .offset(offset)
+                        .limit(page_size)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         items = [ResumeResponse.model_validate(r) for r in rows]
         return Page(
             items=items,
@@ -373,13 +403,17 @@ def create_app(
         async with tenant_session(session_factory, tenant_id) as session:
             total = int((await session.execute(select(func.count(Job.id)))).scalar_one())
             rows = (
-                await session.execute(
-                    select(Job)
-                    .order_by(Job.discovered_at.desc(), Job.id.desc())
-                    .offset(offset)
-                    .limit(page_size)
+                (
+                    await session.execute(
+                        select(Job)
+                        .order_by(Job.discovered_at.desc(), Job.id.desc())
+                        .offset(offset)
+                        .limit(page_size)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         items = [JobResponse.model_validate(j) for j in rows]
         return Page(
             items=items,
@@ -393,6 +427,7 @@ def create_app(
     async def list_applications(
         page: int = Query(default=1, ge=1),
         page_size: int = Query(default=20, ge=1),
+        status_filter: str | None = Query(default=None, alias="status"),
         tenant_id: uuid.UUID = Depends(_require_tenant),
         cfg: APISettings = Depends(_get_settings),
         session_factory: async_sessionmaker[AsyncSession] = Depends(_get_session_factory),
@@ -400,16 +435,31 @@ def create_app(
         """List applications belonging to the authenticated tenant (paginated)."""
         _validate_page_size(page_size, cfg.max_page_size)
         offset = (page - 1) * page_size
+        statuses = [value.strip() for value in status_filter.split(",")] if status_filter else []
+        from typing import get_args
+
+        if any(value not in get_args(ApplicationStatus) for value in statuses):
+            raise HTTPException(status_code=422, detail="Invalid application status.")
+        conditions = [Application.status.in_(statuses)] if statuses else []
         async with tenant_session(session_factory, tenant_id) as session:
-            total = int((await session.execute(select(func.count(Application.id)))).scalar_one())
+            total = int(
+                (
+                    await session.execute(select(func.count(Application.id)).where(*conditions))
+                ).scalar_one()
+            )
             rows = (
-                await session.execute(
-                    select(Application)
-                    .order_by(Application.created_at.desc(), Application.id.desc())
-                    .offset(offset)
-                    .limit(page_size)
+                (
+                    await session.execute(
+                        select(Application)
+                        .where(*conditions)
+                        .order_by(Application.created_at.desc(), Application.id.desc())
+                        .offset(offset)
+                        .limit(page_size)
+                    )
                 )
-            ).scalars().all()
+                .scalars()
+                .all()
+            )
         items = [ApplicationResponse.model_validate(a) for a in rows]
         return Page(
             items=items,
@@ -418,5 +468,49 @@ def create_app(
             page_size=page_size,
             has_next=(offset + len(items)) < total,
         )
+
+    @app.get("/jobs/{job_id}", response_model=JobResponse, tags=["jobs"])
+    async def get_job(
+        job_id: uuid.UUID,
+        tenant_id: uuid.UUID = Depends(_require_tenant),
+        session_factory: async_sessionmaker[AsyncSession] = Depends(_get_session_factory),
+    ) -> JobResponse:
+        async with tenant_session(session_factory, tenant_id) as session:
+            job = await session.get(Job, job_id)
+            if job is None:
+                raise HTTPException(status_code=404, detail="Job not found.")
+            return JobResponse.model_validate(job)
+
+    @app.get("/applications/{application_id}/screenshot-url")
+    async def screenshot_url(
+        application_id: uuid.UUID,
+        tenant_id: uuid.UUID = Depends(_require_tenant),
+        session_factory: async_sessionmaker[AsyncSession] = Depends(_get_session_factory),
+        storage: StorageClient = Depends(_get_storage),
+    ) -> dict[str, str]:
+        async with tenant_session(session_factory, tenant_id) as session:
+            app = await session.get(Application, application_id)
+            if app is None or not app.screenshot_s3_key:
+                raise HTTPException(status_code=404, detail="Screenshot not found.")
+            key = app.screenshot_s3_key
+        return {"url": await storage.get_presigned_url(key, expires_in_seconds=300)}
+
+    @app.post("/applications/{application_id}/retry", response_model=ApplicationResponse)
+    async def retry_application(
+        application_id: uuid.UUID,
+        tenant_id: uuid.UUID = Depends(_require_tenant),
+        session_factory: async_sessionmaker[AsyncSession] = Depends(_get_session_factory),
+    ) -> ApplicationResponse:
+        async with tenant_session(session_factory, tenant_id) as session:
+            app = await session.get(Application, application_id, with_for_update=True)
+            if app is None:
+                raise HTTPException(status_code=404, detail="Application not found.")
+            if app.status not in ("failed", "needs_action"):
+                raise HTTPException(status_code=409, detail="Application cannot be retried.")
+            app.status = "queued"
+            app.error_message = None
+            await session.flush()
+            await session.refresh(app)
+            return ApplicationResponse.model_validate(app)
 
     return app

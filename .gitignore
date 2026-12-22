@@ -27,3 +27,7 @@ minio_data/
 .DS_Store
 .vscode/
 .idea/
+
+node_modules/
+.next/
+*.tsbuildinfo

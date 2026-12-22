@@ -12,6 +12,11 @@ class APISettings(Settings):
 
     # Auth: DevHeaderAuth is strictly opt-in and forbidden when APP_ENV != 'local'.
     dev_auth_enabled: bool = False
+    supabase_jwks_url: str | None = None
+    supabase_jwt_aud: str = "authenticated"
+    supabase_jwt_iss: str | None = None
+    cors_origins: str = "http://localhost:3000"
+    s3_public_endpoint_url: str | None = None
 
     # Upload validation
     max_resume_bytes: int = Field(default=10 * 1024 * 1024, ge=1)

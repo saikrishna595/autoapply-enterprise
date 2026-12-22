@@ -5,9 +5,11 @@ Security rule: NEVER trust a client-supplied tenant id outside local dev.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from abc import ABC, abstractmethod
 
+import jwt
 from fastapi import HTTPException, Request, status
 
 from api.config import APISettings
@@ -50,24 +52,45 @@ class DevHeaderAuth(AuthProvider):
 
 
 class SupabaseJWTAuth(AuthProvider):
-    """Stub for production Supabase Auth JWT verification.
+    """Verify asymmetric Supabase access tokens against the configured JWKS."""
 
-    Intended verification steps (to be implemented when wiring Supabase Auth):
-        1. Extract Bearer token from the ``Authorization`` header (reject if absent).
-        2. Verify cryptographic signature using the Supabase project's JWKS
-           (asymmetric RS256/ES256 preferred) or configured JWT secret.
-        3. Validate ``iss`` (project Auth issuer URL), ``aud`` (e.g. ``authenticated``),
-           and ``exp`` (with minimal clock skew leeway).
-        4. Extract the verified tenant UUID from the token claims (``sub`` in Phase 1
-           single-user tenancy, or an explicit tenant claim in future multi-user orgs).
-        5. Never fall back to ``X-Tenant-Id`` or any unverified client header.
-    """
+    def __init__(
+        self,
+        jwks_url: str | None = None,
+        audience: str = "authenticated",
+        issuer: str | None = None,
+        key_resolver=None,
+    ) -> None:
+        self.audience = audience
+        self.issuer = issuer
+        self._resolver = key_resolver
+        if jwks_url and key_resolver is None:
+            client = jwt.PyJWKClient(jwks_url, cache_jwk_set=True, lifespan=300, timeout=5)
+            self._resolver = lambda token: client.get_signing_key_from_jwt(token).key
 
     async def get_tenant_id(self, request: Request) -> uuid.UUID:
-        raise NotImplementedError(
-            "SupabaseJWTAuth is a stub. Verify JWT signature, audience, expiry, "
-            "and extract tenant id from verified claims."
-        )
+        scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not token or not self._resolver or not self.issuer:
+            raise HTTPException(status_code=401, detail="Invalid access token")
+        try:
+
+            def verify():
+                key = self._resolver(token)
+                return jwt.decode(
+                    token,
+                    key,
+                    algorithms=["RS256", "ES256"],
+                    audience=self.audience,
+                    issuer=self.issuer,
+                    options={"require": ["exp", "iss", "aud", "sub"]},
+                )
+
+            claims = await asyncio.to_thread(verify)
+            tenant = uuid.UUID(claims["sub"])
+        except (jwt.PyJWTError, ValueError, TypeError, KeyError, OSError):
+            raise HTTPException(status_code=401, detail="Invalid access token") from None
+        tenant_id_var.set(str(tenant))
+        return tenant
 
 
 def build_auth_provider(settings: APISettings) -> AuthProvider:
@@ -79,4 +102,6 @@ def build_auth_provider(settings: APISettings) -> AuthProvider:
                 f"enabled when APP_ENV={settings.app_env!r}. Only APP_ENV='local' is allowed."
             )
         return DevHeaderAuth()
-    return SupabaseJWTAuth()
+    return SupabaseJWTAuth(
+        settings.supabase_jwks_url, settings.supabase_jwt_aud, settings.supabase_jwt_iss
+    )

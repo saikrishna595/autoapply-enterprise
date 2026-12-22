@@ -27,6 +27,7 @@ dev = [
 package = false
 
 [tool.uv.workspace]
+exclude = ["apps/web"]
 members = [
     "apps/*",
     "services/*",

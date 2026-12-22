@@ -19,6 +19,7 @@ class S3StorageClient(StorageClient):
         *,
         bucket: str,
         endpoint_url: str | None = None,
+        public_endpoint_url: str | None = None,
         access_key_id: str | None = None,
         secret_access_key: str | None = None,
         region_name: str = "us-east-1",
@@ -38,6 +39,16 @@ class S3StorageClient(StorageClient):
                 s3={"addressing_style": "path"},
             ),
         )
+        self._signer = self._client
+        if public_endpoint_url and client is None:
+            self._signer = boto3.client(
+                "s3",
+                endpoint_url=public_endpoint_url,
+                aws_access_key_id=access_key_id,
+                aws_secret_access_key=secret_access_key,
+                region_name=region_name,
+                config=Config(signature_version="s3v4", s3={"addressing_style": "path"}),
+            )
 
     def _put_object(self, key: str, data: bytes, content_type: str) -> None:
         self._client.put_object(
@@ -57,7 +68,7 @@ class S3StorageClient(StorageClient):
 
     def _presign_get(self, key: str, expires_in_seconds: int) -> str:
         return str(
-            self._client.generate_presigned_url(
+            self._signer.generate_presigned_url(
                 ClientMethod="get_object",
                 Params={"Bucket": self.bucket, "Key": key},
                 ExpiresIn=expires_in_seconds,

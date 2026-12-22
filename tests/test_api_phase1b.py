@@ -60,10 +60,14 @@ def test_api_refuses_to_start_with_dev_header_auth_outside_local(
         create_app(unsafe)
 
 
-async def test_supabase_jwt_auth_stub_raises() -> None:
+async def test_unconfigured_supabase_auth_rejects() -> None:
+    from fastapi import HTTPException, Request
+
     provider = SupabaseJWTAuth()
-    with pytest.raises(NotImplementedError):
-        await provider.get_tenant_id(None)  # type: ignore[arg-type]
+    request = Request({"type": "http", "headers": []})
+    with pytest.raises(HTTPException) as exc:
+        await provider.get_tenant_id(request)
+    assert exc.value.status_code == 401
 
 
 async def test_schemas_and_llm_stub_contracts(monkeypatch) -> None:
