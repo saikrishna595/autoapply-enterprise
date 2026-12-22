@@ -5,9 +5,18 @@ build-backend = "hatchling.build"
 [project]
 name = "autoapply-api"
 version = "0.1.0"
-description = "HTTP API application (placeholder for Phase 1A)"
+description = "Multi-tenant FastAPI application for autoapply-enterprise"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "autoapply-db",
+    "autoapply-queue",
+    "autoapply-schemas",
+    "autoapply-storage",
+    "fastapi>=0.115,<1.0",
+    "pydantic-settings>=2.6,<3.0",
+    "python-multipart>=0.0.12,<1.0",
+    "uvicorn[standard]>=0.32,<1.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/api"]

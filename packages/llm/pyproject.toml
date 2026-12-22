@@ -5,9 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "autoapply-llm"
 version = "0.1.0"
-description = "LLM and embedding abstraction package (placeholder for Phase 1A)"
+description = "LLM and embedding abstraction interfaces (stub only in Phase 1B)"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "pydantic>=2.9,<3.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/llm"]

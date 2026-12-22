@@ -5,9 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "autoapply-storage"
 version = "0.1.0"
-description = "Object storage abstraction package (placeholder for Phase 1A)"
+description = "Async object storage abstraction backed by S3/MinIO/Cloudflare R2"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "boto3>=1.35,<2.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/storage"]

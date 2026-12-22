@@ -2,23 +2,24 @@
 
 Multi-tenant SaaS job discovery and auto-apply platform. Runs locally for \$0 via Docker Compose and moves to Supabase (Postgres + pgvector), Upstash Redis, Cloudflare R2, and Google Cloud Run through configuration changes only.
 
-## Phase 1A Scope
+## Phase 1A + 1B Scope
 
-This phase contains the `uv` workspace foundation, Docker Compose infrastructure, `pydantic-settings` configuration, the database package (`packages/db`), and database/RLS tests. All other packages and services are importable placeholders.
+- **Phase 1A**: `uv` workspace, Docker Compose, `pydantic-settings` config, `packages/db` (async SQLAlchemy 2.0, Alembic, RLS, least-privilege role bootstrap), and DB tests.
+- **Phase 1B**: `packages/schemas`, `packages/queue` (`RedisQueueClient` over Redis Streams), `packages/storage` (`S3StorageClient` over boto3/MinIO/R2), `packages/llm` (Gemini Flash & embedding config stub), `apps/api` (FastAPI with auth guard, structured JSON logging, endpoints, multi-stage non-root `Dockerfile`), and Phase 1B tests.
 
 ```
 .
-├── apps/api/                # import: api (placeholder)
+├── apps/api/                # import: api (FastAPI service + Dockerfile)
 ├── services/
 │   ├── discovery/           # import: discovery (placeholder)
 │   ├── matcher/             # import: matcher (placeholder)
 │   └── worker-apply/        # import: worker_apply (placeholder)
 ├── packages/
 │   ├── db/                  # import: db (models, RLS helpers, settings, Alembic)
-│   ├── schemas/             # import: schemas (placeholder)
-│   ├── queue/               # import: autoapply_queue (placeholder; avoids stdlib queue shadow)
-│   ├── storage/             # import: storage (placeholder)
-│   └── llm/                 # import: llm (placeholder)
+│   ├── schemas/             # import: schemas (Pydantic v2 events, profile, DTOs, Page)
+│   ├── queue/               # import: autoapply_queue (Redis Streams; avoids stdlib queue shadow)
+│   ├── storage/             # import: storage (S3/MinIO/R2 client via asyncio.to_thread)
+│   └── llm/                 # import: llm (Gemini Flash + embedding config stub)
 ├── infra/
 │   ├── docker-compose.yml   # pgvector:pg16, redis:7-alpine, minio + bucket init
 │   └── postgres-init/
@@ -43,11 +44,54 @@ docker compose -f infra/docker-compose.yml up -d
 # 4. Run database migrations (owner role, direct connection)
 uv run alembic -c packages/db/alembic.ini upgrade head
 
-# 5. Run tests (owner role only for seeding; app role for all assertions)
+# 5. Run the API locally (dev header auth is only allowed with APP_ENV=local)
+uv run uvicorn api.main:create_app --factory --host 0.0.0.0 --port 8000
+
+# 6. Run all tests (Phase 1A + 1B; owner role only for seeding, app role for assertions)
 uv run pytest
 ```
 
+### Build & Run API Container
+
+```bash
+docker build -f apps/api/Dockerfile -t autoapply-api:local .
+docker run --rm -p 8000:8000 --env-file .env autoapply-api:local
+```
+
 > **Note on MinIO image**: Upstream `minio/minio` was removed from Docker Hub, so `infra/docker-compose.yml` uses the maintained `ghcr.io/coollabsio/minio:latest` mirror for both `minio` and `minio-init`, with `mc ready local` as the healthcheck.
+
+## Redis Streams Commands Used (Upstash Verification)
+
+`packages/queue` (`RedisQueueClient`) relies exclusively on these Redis commands (all documented as supported by Upstash Redis):
+
+| Command | Purpose |
+| --- | --- |
+| `XGROUP CREATE <stream> <group> <id> MKSTREAM` | Idempotent consumer group creation (tolerates `BUSYGROUP`) |
+| `XADD` | Publish event envelopes and dead-letter entries to `<stream>.dlq` |
+| `XREADGROUP` | Read new messages for a consumer without auto-ack |
+| `XAUTOCLAIM` | Reclaim stale pending messages after `min_idle_ms` |
+| `XPENDING` | Read `times_delivered` count to enforce `max_retries` |
+| `XACK` | Acknowledge messages after successful processing or DLQ transfer |
+| `PING` | Readiness probe (`GET /ready`) |
+
+Both `redis://` and `rediss://` URLs are supported; TLS certificate verification is **never** disabled. Event deduplication by `event_id` is deferred to Phase 2 — consumers must tolerate at-least-once redelivery.
+
+## API Endpoints & Safety (Phase 1B)
+
+| Method & Path | Auth | Notes |
+| --- | --- | --- |
+| `GET /health` | None | Liveness probe (`{"status": "ok"}`) |
+| `GET /ready` | None | Readiness probe (Postgres `SELECT 1` + Redis `PING`) |
+| `POST /users` | Dev-only | Calls `db.create_user`; returns `403` outside `APP_ENV=local` |
+| `GET /me` | Required | Current tenant's user row via `tenant_session` |
+| `POST /resumes` | Required | Validates `application/pdf`, size limit, `%PDF-` magic bytes; stores under `tenants/<tenant_id>/resumes/<uuid>.pdf` (ignores client filename) |
+| `GET /resumes` | Required | Paginated tenant-scoped resumes (`page_size <= MAX_PAGE_SIZE`) |
+| `GET /jobs` | Required | Paginated global jobs (`page_size <= MAX_PAGE_SIZE`, `SELECT` only) |
+| `GET /applications` | Required | Paginated tenant-scoped applications (`page_size <= MAX_PAGE_SIZE`) |
+
+- `DevHeaderAuth` (`X-Tenant-Id`) is **off by default** in code and refuses to start if `DEV_AUTH_ENABLED=true` when `APP_ENV != local`.
+- `SupabaseJWTAuth` is a stub documenting signature, issuer, audience, expiry, and claim extraction verification.
+- Logs are single-line JSON with `request_id` and `tenant_id` on every record; sensitive keys (`profile_json`, `answers_json`, `answers`, `parsed_text`, resume bytes, secrets) are scrubbed.
 
 ## Database Role Bootstrap & Supabase
 

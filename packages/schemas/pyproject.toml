@@ -5,9 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "autoapply-schemas"
 version = "0.1.0"
-description = "Shared Pydantic schemas (placeholder for Phase 1A)"
+description = "Shared Pydantic v2 schemas for events, domain profiles, and API DTOs"
 requires-python = ">=3.12,<3.13"
-dependencies = []
+dependencies = [
+    "pydantic>=2.9,<3.0",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/schemas"]
