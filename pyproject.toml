@@ -1,0 +1,72 @@
+[project]
+name = "autoapply-enterprise"
+version = "0.1.0"
+description = "Multi-tenant SaaS job discovery and auto-apply platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "autoapply-api",
+    "autoapply-discovery",
+    "autoapply-matcher",
+    "autoapply-worker-apply",
+    "autoapply-db",
+    "autoapply-schemas",
+    "autoapply-queue",
+    "autoapply-storage",
+    "autoapply-llm",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<9.0",
+    "pytest-asyncio>=0.24,<1.0",
+    "ruff>=0.8,<1.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = [
+    "apps/*",
+    "services/*",
+    "packages/*",
+]
+
+[tool.uv.sources]
+autoapply-api = { workspace = true }
+autoapply-discovery = { workspace = true }
+autoapply-matcher = { workspace = true }
+autoapply-worker-apply = { workspace = true }
+autoapply-db = { workspace = true }
+autoapply-schemas = { workspace = true }
+autoapply-queue = { workspace = true }
+autoapply-storage = { workspace = true }
+autoapply-llm = { workspace = true }
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+addopts = "-v"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "api",
+    "autoapply_queue",
+    "conftest",
+    "db",
+    "discovery",
+    "llm",
+    "matcher",
+    "schemas",
+    "storage",
+    "worker_apply",
+]

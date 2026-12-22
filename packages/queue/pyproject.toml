@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autoapply-queue"
+version = "0.1.0"
+description = "Queue abstraction package (placeholder for Phase 1A)"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/autoapply_queue"]
